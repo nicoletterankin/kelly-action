@@ -1,0 +1,127 @@
+name: 'Kelly AI Code Review'
+description: 'AI code review on every PR using Kelly Intelligence (OpenAI-compatible Claude). 500 free calls/month.'
+author: 'Lesson of the Day, PBC'
+branding:
+  icon: 'book-open'
+  color: 'purple'
+
+inputs:
+  kelly-api-key:
+    description: 'Kelly Intelligence API key. Get one free at https://api.thedailylesson.com'
+    required: true
+  model:
+    description: 'Kelly model to use (kelly-haiku, kelly-sonnet, kelly-opus, claude-haiku, claude-sonnet, claude-opus)'
+    required: false
+    default: 'kelly-sonnet'
+  github-token:
+    description: 'GitHub token for posting the review comment'
+    required: false
+    default: ${{ github.token }}
+  max-diff-bytes:
+    description: 'Max diff size to send to Kelly (bytes). Larger diffs are truncated.'
+    required: false
+    default: '20000'
+  prompt:
+    description: 'Custom system prompt for the reviewer'
+    required: false
+    default: 'You are a senior software engineer reviewing a pull request. Be concise. Focus on bugs, security, and clarity. Use bullet points. Skip nitpicks.'
+
+outputs:
+  review:
+    description: 'The full review text from Kelly'
+    value: ${{ steps.review.outputs.review }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Fetch base ref
+      shell: bash
+      run: |
+        git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.ref }}" || true
+
+    - name: Generate diff
+      id: diff
+      shell: bash
+      run: |
+        BASE="${{ github.event.pull_request.base.sha }}"
+        HEAD="${{ github.event.pull_request.head.sha }}"
+        if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+          echo "Not a pull request event — skipping."
+          echo "skip=true" >> $GITHUB_OUTPUT
+          exit 0
+        fi
+        DIFF=$(git diff "$BASE" "$HEAD" 2>/dev/null || true)
+        if [ -z "$DIFF" ]; then
+          echo "Empty diff — skipping."
+          echo "skip=true" >> $GITHUB_OUTPUT
+          exit 0
+        fi
+        MAX=${{ inputs.max-diff-bytes }}
+        SIZE=${#DIFF}
+        if [ $SIZE -gt $MAX ]; then
+          DIFF="${DIFF:0:$MAX}
+
+[diff truncated at $MAX bytes — full size $SIZE]"
+        fi
+        printf '%s' "$DIFF" > /tmp/kelly-diff.txt
+        echo "skip=false" >> $GITHUB_OUTPUT
+
+    - name: Call Kelly Intelligence
+      id: review
+      if: steps.diff.outputs.skip != 'true'
+      shell: bash
+      env:
+        KELLY_API_KEY: ${{ inputs.kelly-api-key }}
+        KELLY_MODEL: ${{ inputs.model }}
+        KELLY_PROMPT: ${{ inputs.prompt }}
+      run: |
+        DIFF=$(cat /tmp/kelly-diff.txt)
+        PAYLOAD=$(jq -n \
+          --arg model "$KELLY_MODEL" \
+          --arg system "$KELLY_PROMPT" \
+          --arg user "Review this pull request diff:
+
+\`\`\`diff
+$DIFF
+\`\`\`" \
+          '{
+            model: $model,
+            messages: [
+              { role: "system", content: $system },
+              { role: "user",   content: $user }
+            ],
+            max_tokens: 1500,
+            temperature: 0.2
+          }')
+        RESPONSE=$(curl -sS -X POST https://api.thedailylesson.com/v1/chat/completions \
+          -H "Authorization: Bearer $KELLY_API_KEY" \
+          -H "Content-Type: application/json" \
+          -d "$PAYLOAD")
+        REVIEW=$(echo "$RESPONSE" | jq -r '.choices[0].message.content // .error.message // "No review returned."')
+        {
+          echo 'review<<KELLY_EOF'
+          echo "$REVIEW"
+          echo 'KELLY_EOF'
+        } >> $GITHUB_OUTPUT
+        echo "$REVIEW" > /tmp/kelly-review.md
+
+    - name: Post review comment
+      if: steps.diff.outputs.skip != 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        BODY=$(cat /tmp/kelly-review.md)
+        COMMENT=$(jq -n --arg body "## 🎓 Kelly AI Review
+
+$BODY
+
+---
+*Reviewed by [Kelly Intelligence](https://api.thedailylesson.com) — OpenAI-compatible AI code reviewer. [Get a free key](https://api.thedailylesson.com).*" '{body: $body}')
+        curl -sS -X POST \
+          -H "Authorization: Bearer $GH_TOKEN" \
+          -H "Accept: application/vnd.github+json" \
+          "https://api.github.com/repos/$REPO/issues/$PR_NUMBER/comments" \
+          -d "$COMMENT" > /dev/null
