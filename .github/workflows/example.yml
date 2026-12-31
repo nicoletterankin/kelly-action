@@ -1,7 +1,8 @@
 name: Kelly Review (example)
+# The Kelly Intelligence API is not available right now, so this example no longer
+# runs on every pull request. Start it by hand if you want to try it.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 permissions:
   contents: read
