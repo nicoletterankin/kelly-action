@@ -1,5 +1,5 @@
-name: 'Kelly AI Code Review'
-description: 'AI code review on every PR using Kelly Intelligence (OpenAI-compatible Claude). 500 free calls/month.'
+name: 'Kelly Code Review'
+description: 'Posts a code review comment on a pull request through the Kelly Intelligence API. That API is not available right now.'
 author: 'Lesson of the Day, PBC'
 branding:
   icon: 'book-open'
@@ -7,7 +7,7 @@ branding:
 
 inputs:
   kelly-api-key:
-    description: 'Kelly Intelligence API key. Get one free at https://api.thedailylesson.com'
+    description: 'Kelly Intelligence API key.'
     required: true
   model:
     description: 'Kelly model to use (kelly-haiku, kelly-sonnet, kelly-opus, claude-haiku, claude-sonnet, claude-opus)'
@@ -114,12 +114,12 @@ $DIFF
         REPO: ${{ github.repository }}
       run: |
         BODY=$(cat /tmp/kelly-review.md)
-        COMMENT=$(jq -n --arg body "## 🎓 Kelly AI Review
+        COMMENT=$(jq -n --arg body "## 🎓 Kelly Review
 
 $BODY
 
 ---
-*Reviewed by [Kelly Intelligence](https://api.thedailylesson.com) — OpenAI-compatible AI code reviewer. [Get a free key](https://api.thedailylesson.com).*" '{body: $body}')
+*Reviewed by Kelly Intelligence.*" '{body: $body}')
         curl -sS -X POST \
           -H "Authorization: Bearer $GH_TOKEN" \
           -H "Accept: application/vnd.github+json" \
